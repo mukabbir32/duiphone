@@ -1,0 +1,288 @@
+name: Build Mukabbir APK
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/mukabbir/app app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'Mukabbir'
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.mukabbir.app'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.mukabbir.app'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application android:label="মুকাব্বির" android:icon="@mipmap/ic_launcher"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/bg"/>
+              <foreground android:drawable="@drawable/logo"/>
+          </adaptive-icon>
+          EOF
+
+          cat > app/src/main/res/drawable/bg.xml <<'EOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <gradient android:angle="315" android:startColor="#0F766E" android:endColor="#042F2E"/>
+          </shape>
+          EOF
+
+          cat > app/src/main/res/drawable/logo.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#FBBF24"
+                  android:pathData="M64,30 A26,26 0,1 0,64 78 A21,21 0,1 1,64 30 Z"/>
+              <path android:fillColor="#FFFFFF"
+                  android:pathData="M60,43 L80,54 L60,65 Z"/>
+          </vector>
+          EOF
+
+          cat > app/src/main/java/com/mukabbir/app/MainActivity.java <<'EOF'
+          package com.mukabbir.app;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.SharedPreferences;
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import java.util.ArrayList;
+          import java.util.LinkedHashSet;
+          import java.util.Set;
+
+          public class MainActivity extends Activity {
+              private static final String HOME = "https://aviso.bz/";
+              private WebView web;
+              private WebView yt;
+              private boolean ytActive;
+              private android.widget.FrameLayout frame;
+              private final ArrayList<WebView> windows = new ArrayList<>();
+              private SharedPreferences prefs;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  prefs = getSharedPreferences("mukabbir", MODE_PRIVATE);
+                  getWindow().setStatusBarColor(Color.parseColor("#042F2E"));
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+
+                  TextView title = new TextView(this);
+                  title.setText("☪ মুকাব্বির");
+                  title.setTextSize(20);
+                  title.setTextColor(Color.parseColor("#FBBF24"));
+                  title.setBackgroundColor(Color.parseColor("#042F2E"));
+                  title.setPadding(36, 28, 36, 28);
+                  root.addView(title);
+
+                  frame = new android.widget.FrameLayout(this);
+                  web = makeWeb();
+                  frame.addView(web);
+                  root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
+                  yt = makeWeb();
+                  root.addView(yt, new LinearLayout.LayoutParams(-1, 0, 1));
+                  yt.loadUrl("https://m.youtube.com/");
+
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setBackgroundColor(Color.parseColor("#042F2E"));
+                  add(bar, "◀", v -> { if (top().canGoBack()) top().goBack(); else closeTop(); });
+                  add(bar, "▶", v -> { if (top().canGoForward()) top().goForward(); });
+                  add(bar, "▲", v -> top().pageUp(false));
+                  add(bar, "▼", v -> top().pageDown(false));
+                  add(bar, "★", v -> save());
+                  add(bar, "☰", v -> showSaved());
+                  add(bar, "⌂", v -> { ytActive = false; while (windows.size() > 0) closeTop(); web.loadUrl(HOME); });
+                  add(bar, "YT", v -> { ytActive = false; yt.setVisibility(yt.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); });
+                  add(bar, "✕", v -> closeTop());
+                  root.addView(bar);
+
+                  setContentView(root);
+                  web.loadUrl(HOME);
+              }
+
+              private WebView top() {
+                  if (ytActive) return yt;
+                  return windows.isEmpty() ? web : windows.get(windows.size() - 1);
+              }
+
+              private void closeTop() {
+                  if (windows.isEmpty()) return;
+                  WebView w = windows.remove(windows.size() - 1);
+                  frame.removeView(w);
+                  w.destroy();
+              }
+
+              private WebView makeWeb() {
+                  WebView w = new WebView(this);
+                  w.setBackgroundColor(Color.WHITE);
+                  w.setOnTouchListener((v, e) -> { ytActive = v == yt; return false; });
+                  w.getSettings().setJavaScriptEnabled(true);
+                  w.getSettings().setDomStorageEnabled(true);
+                  w.getSettings().setBuiltInZoomControls(true);
+                  w.getSettings().setDisplayZoomControls(false);
+                  w.getSettings().setUseWideViewPort(true);
+                  w.getSettings().setLoadWithOverviewMode(true);
+                  w.getSettings().setSupportMultipleWindows(true);
+                  android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+                  w.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                          String scheme = request.getUrl().getScheme();
+                          String host = request.getUrl().getHost();
+                          if (host == null || (!"http".equals(scheme) && !"https".equals(scheme))) return true;
+                          if (!request.isForMainFrame()) return false;
+                          boolean video = host.equals("youtu.be") || host.equals("youtube.com") || host.endsWith(".youtube.com");
+                          if (video && view != yt) {
+                              yt.setVisibility(View.VISIBLE);
+                              yt.loadUrl(request.getUrl().toString());
+                              if (windows.contains(view) && !view.canGoBack()) view.post(() -> closeTop());
+                              return true;
+                          }
+                          for (String d : new String[]{"aviso.bz", "youtube.com", "youtu.be"}) {
+                              if (host.equals(d) || host.endsWith("." + d)) return false;
+                          }
+                          Toast.makeText(MainActivity.this, "শুধু Aviso ও YouTube চলবে", Toast.LENGTH_SHORT).show();
+                          return true;
+                      }
+                  });
+                  w.setWebChromeClient(new android.webkit.WebChromeClient() {
+                      @Override
+                      public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture, android.os.Message msg) {
+                          if (!userGesture) return false;
+                          WebView child = makeWeb();
+                          ytActive = false;
+                              windows.add(child);
+                          frame.addView(child);
+                          ((WebView.WebViewTransport) msg.obj).setWebView(child);
+                          msg.sendToTarget();
+                          return true;
+                      }
+
+                      @Override
+                      public void onCloseWindow(WebView view) {
+                          if (windows.contains(view)) closeTop();
+                      }
+                  });
+                  return w;
+              }
+
+              private void add(LinearLayout bar, String text, View.OnClickListener action) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setTextSize(18);
+                  b.setTextColor(Color.WHITE);
+                  b.setBackgroundColor(Color.TRANSPARENT);
+                  b.setMinWidth(0);
+                  b.setMinimumWidth(0);
+                  b.setOnClickListener(action);
+                  bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+              }
+
+              private void save() {
+                  if (top().getUrl() == null) return;
+                  Set<String> set = new LinkedHashSet<>(prefs.getStringSet("stars", new LinkedHashSet<>()));
+                  set.add(top().getUrl());
+                  prefs.edit().putStringSet("stars", set).apply();
+                  Toast.makeText(this, "স্টারে সেভ হয়েছে", Toast.LENGTH_SHORT).show();
+              }
+
+              private void showSaved() {
+                  String[] items = new ArrayList<>(prefs.getStringSet("stars", new LinkedHashSet<>()))
+                          .toArray(new String[0]);
+                  new AlertDialog.Builder(this)
+                          .setTitle("স্টার দেওয়া পেজ")
+                          .setItems(items, (d, i) -> top().loadUrl(items[i]))
+                          .setNegativeButton("বন্ধ", null)
+                          .show();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (top().canGoBack()) top().goBack();
+                  else closeTop();
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mukabbir-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+<video id="v" controls muted playsinline width="100%"></video>
+<button id="b">অটো: বন্ধ</button>
+
+<script>
+  const videos = ["video1.mp4", "video2.mp4", "video3.mp4"];
+  let i = 0, auto = false;
+  const v = document.getElementById("v");
+  const b = document.getElementById("b");
+
+  v.src = videos[i];
+
+  b.onclick = () => {
+    auto = !auto;
+    b.textContent = auto ? "অটো: চালু" : "অটো: বন্ধ";
+    if (auto) v.play();
+  };
+
+  v.onended = () => {
+    if (!auto) return;
+    i = (i + 1) % videos.length;
+    v.src = videos[i];
+    v.play();
+  };
+</script>
