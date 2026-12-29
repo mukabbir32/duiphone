@@ -1,0 +1,227 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write project files
+        run: |
+          mkdir -p app/src/main/java/com/example/duiphone
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "DuiPhone"
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          EOF
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.example.duiphone'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.example.duiphone'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 2
+                  versionName '1.1'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application android:label="দুই ফোন" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/example/duiphone/MainActivity.java <<'EOF'
+          package com.example.duiphone;
+
+          import android.app.Activity;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.inputmethod.EditorInfo;
+          import android.view.inputmethod.InputMethodManager;
+          import android.webkit.*;
+          import android.widget.*;
+          import androidx.webkit.WebViewCompat;
+          import androidx.webkit.WebViewFeature;
+
+          public class MainActivity extends Activity {
+              private final String[] phones = {"Oppo", "Realme"};
+              private final String[] apps = {"YouTube", "Google", "Bing", "Duck"};
+              private final String[] homes = {"https://m.youtube.com", "https://www.google.com",
+                      "https://www.bing.com", "https://duckduckgo.com"};
+              private final WebView[][] web = new WebView[2][4];
+              private int phone = 0, app = 0;
+              private LinearLayout root;
+              private FrameLayout screen;
+              private EditText address;
+              private View fullView;
+              private WebChromeClient.CustomViewCallback fullCallback;
+              private final Button[] phoneButtons = new Button[2];
+              private final Button[] appButtons = new Button[4];
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setFocusableInTouchMode(true);
+
+                  LinearLayout top = new LinearLayout(this);
+                  for (int i = 0; i < 2; i++) {
+                      final int n = i;
+                      phoneButtons[i] = button(top, phones[i], v -> { phone = n; show(); });
+                  }
+                  root.addView(top);
+
+                  address = new EditText(this);
+                  address.setSingleLine(true);
+                  address.setHint("ঠিকানা বা সার্চ লিখুন");
+                  address.setSelectAllOnFocus(true);
+                  address.setImeOptions(EditorInfo.IME_ACTION_GO);
+                  address.setOnEditorActionListener((v, id, event) -> { go(); return true; });
+                  root.addView(address);
+
+                  screen = new FrameLayout(this);
+                  root.addView(screen, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  LinearLayout bottom = new LinearLayout(this);
+                  for (int i = 0; i < 4; i++) {
+                      final int n = i;
+                      appButtons[i] = button(bottom, apps[i], v -> { app = n; show(); });
+                  }
+                  button(bottom, "Home", v -> current().loadUrl(homes[app]));
+                  root.addView(bottom);
+                  setContentView(root);
+
+                  if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                      Toast.makeText(this, "Android System WebView আপডেট করুন। এখন দুই ফোনের লগইন আলাদা হবে না।",
+                              Toast.LENGTH_LONG).show();
+                  }
+                  show();
+              }
+
+              private Button button(LinearLayout row, String text, View.OnClickListener click) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setAllCaps(false);
+                  b.setTextSize(12);
+                  b.setPadding(0, 0, 0, 0);
+                  b.setOnClickListener(click);
+                  row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+                  return b;
+              }
+
+              private void go() {
+                  String s = address.getText().toString().trim();
+                  if (s.isEmpty()) return;
+                  if (!s.startsWith("http://") && !s.startsWith("https://")) {
+                      s = (s.contains(".") && !s.contains(" "))
+                              ? "https://" + s
+                              : "https://www.google.com/search?q=" + Uri.encode(s);
+                  }
+                  current().loadUrl(s);
+                  ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                          .hideSoftInputFromWindow(address.getWindowToken(), 0);
+                  address.clearFocus();
+              }
+
+              private WebView current() { return web[phone][app]; }
+
+              private void show() {
+                  if (current() == null) web[phone][app] = create(phone, app);
+                  for (WebView[] row : web)
+                      for (WebView w : row)
+                          if (w != null) w.setVisibility(w == current() ? View.VISIBLE : View.GONE);
+                  for (int i = 0; i < 2; i++) phoneButtons[i].setAlpha(i == phone ? 1f : 0.5f);
+                  for (int i = 0; i < 4; i++) appButtons[i].setAlpha(i == app ? 1f : 0.5f);
+                  address.setText(current().getUrl() == null ? homes[app] : current().getUrl());
+              }
+
+              private WebView create(int p, int a) {
+                  WebView w = new WebView(this);
+                  if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                      WebViewCompat.setProfile(w, phones[p]);
+                  }
+                  w.getSettings().setJavaScriptEnabled(true);
+                  w.getSettings().setDomStorageEnabled(true);
+                  w.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest r) {
+                          String s = r.getUrl().getScheme();
+                          return !("https".equals(s) || "http".equals(s));
+                      }
+                      @Override
+                      public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                          if (view == current() && !address.hasFocus()) address.setText(url);
+                      }
+                  });
+                  w.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onShowCustomView(View view, CustomViewCallback callback) {
+                          fullView = view;
+                          fullCallback = callback;
+                          ((ViewGroup) getWindow().getDecorView()).addView(view, new ViewGroup.LayoutParams(-1, -1));
+                          root.setVisibility(View.GONE);
+                      }
+                      @Override
+                      public void onHideCustomView() { closeFull(); }
+                  });
+                  screen.addView(w, new FrameLayout.LayoutParams(-1, -1));
+                  w.loadUrl(homes[a]);
+                  return w;
+              }
+
+              private void closeFull() {
+                  if (fullView == null) return;
+                  ((ViewGroup) getWindow().getDecorView()).removeView(fullView);
+                  fullView = null;
+                  root.setVisibility(View.VISIBLE);
+                  fullCallback.onCustomViewHidden();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (fullView != null) closeFull();
+                  else if (current().canGoBack()) current().goBack();
+                  else moveTaskToBack(true);
+              }
+          }
+          EOF
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DuiPhone-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
